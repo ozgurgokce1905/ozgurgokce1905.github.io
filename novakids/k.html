@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>NovaKids · Canlı konum</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  html,body{margin:0;height:100%;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f4f6f8}
+  #map{position:absolute;inset:0 0 132px 0}
+  #card{position:absolute;left:0;right:0;bottom:0;height:132px;box-sizing:border-box;padding:14px 18px;background:#fff;
+        border-radius:18px 18px 0 0;box-shadow:0 -2px 12px rgba(0,0,0,.08)}
+  h1{font-size:18px;margin:0 0 4px}
+  .s{color:#5b6470;font-size:14px;margin:2px 0}
+  .chip{display:inline-block;font-size:12px;font-weight:600;padding:3px 8px;border-radius:8px;margin:6px 6px 0 0}
+  .ok{background:#e3f4ea;color:#1e7a45}.mid{background:#fdf0dc;color:#9a5b00}.bad{background:#fde5e5;color:#b42323}
+  #end{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;background:#f4f6f8}
+  .brand{font-size:12px;color:#8a929c;position:absolute;right:16px;top:14px}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="card">
+  <span class="brand">NovaKids</span>
+  <h1 id="title">…</h1>
+  <p class="s" id="when"></p>
+  <div id="chips"></div>
+</div>
+<div id="end"><div><h1 id="endT"></h1><p class="s" id="endS"></p></div></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const URL_BASE = "https://tedzsngfjalylagsrytb.supabase.co";
+const KEY = "sb_publishable_JRIk4XTwm2GB5ly21d2OqA_LszEz6ue";
+const tr = (navigator.language || "tr").toLowerCase().startsWith("tr");
+const T = tr ? {
+  where: n => n + " şu an burada", ago: m => m < 1 ? "az önce" : m < 60 ? m + " dk önce" : Math.floor(m / 60) + " sa önce",
+  upd: (a, t) => "Konum " + a + " alındı · " + t, until: t => "Paylaşım " + t + " saatine kadar açık",
+  home: "Paylaşım eve varınca biter", live: "Canlı", late: "Gecikmeli", old: "Eski",
+  acc: m => "±" + m + " m", endT: "Paylaşım sona erdi", endS: "Bu bağlantının süresi doldu ya da ailesi paylaşımı durdurdu.",
+  homeS: "Eve vardı, paylaşım kapandı.", nol: "Henüz konum yok"
+} : {
+  where: n => n + " is here now", ago: m => m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.floor(m / 60) + " h ago",
+  upd: (a, t) => "Location from " + a + " · " + t, until: t => "Shared until " + t,
+  home: "Sharing ends on arriving home", live: "Live", late: "Delayed", old: "Old",
+  acc: m => "±" + m + " m", endT: "Sharing has ended", endS: "This link expired or the family stopped sharing.",
+  homeS: "Arrived home, sharing ended.", nol: "No location yet"
+};
+document.documentElement.lang = tr ? "tr" : "en";
+const token = new URLSearchParams(location.search).get("t") || "";
+let map, marker, circle, first = true;
+function hm(d) { return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+function end(home) {
+  document.getElementById("end").style.display = "flex";
+  document.getElementById("endT").textContent = T.endT;
+  document.getElementById("endS").textContent = home ? T.homeS : T.endS;
+}
+async function tick() {
+  try {
+    const r = await fetch(URL_BASE + "/rest/v1/rpc/share_get", {
+      method: "POST",
+      headers: { apikey: KEY, Authorization: "Bearer " + KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_token: token })
+    });
+    const j = await r.json();
+    if (!j || !j.ok) { end(j && j.home); return; }
+    document.getElementById("title").textContent = T.where(j.name || "");
+    if (j.lat == null) { document.getElementById("when").textContent = T.nol; return; }
+    const at = new Date(j.at), mins = Math.floor((Date.now() - at) / 60000);
+    document.getElementById("when").textContent = T.upd(T.ago(mins), hm(at));
+    const f = mins < 2 ? ["ok", T.live] : mins < 15 ? ["mid", T.late] : ["bad", T.old];
+    const acc = Math.round(j.acc || 0);
+    const a = acc <= 30 ? "ok" : acc <= 100 ? "mid" : "bad";
+    document.getElementById("chips").innerHTML =
+      '<span class="chip ' + f[0] + '">' + f[1] + '</span><span class="chip ' + a + '">' + T.acc(acc) + '</span>' +
+      '<span class="chip mid">' + (j.until_home ? T.home : T.until(hm(new Date(j.expires)))) + '</span>';
+    const ll = [j.lat, j.lng];
+    if (!map) {
+      map = L.map("map", { zoomControl: false }).setView(ll, 16);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+      circle = L.circle(ll, { radius: acc || 10, color: "#2f80ed", weight: 1, fillOpacity: .12 }).addTo(map);
+      marker = L.circleMarker(ll, { radius: 9, color: "#fff", weight: 3, fillColor: "#2f80ed", fillOpacity: 1 }).addTo(map);
+    } else {
+      marker.setLatLng(ll); circle.setLatLng(ll); circle.setRadius(acc || 10);
+      if (first) map.setView(ll, 16);
+    }
+    first = false;
+  } catch (e) { /* ağ hatası: bir sonraki turda yeniden dene */ }
+}
+if (!token) end(false); else { tick(); setInterval(tick, 20000); }
+</script>
+</body>
+</html>
